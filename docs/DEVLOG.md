@@ -3,6 +3,19 @@
 Why things changed, and what state they were left in. Newest first.
 Commits carry the detail of *what*; this carries the *why*.
 
+## 2026-12-25 (web tuner: a Plex show that fails to load is no longer dropped in silence)
+
+**Why.** The Plex scan reads each show's episodes in a request of its own. When one failed, the show counted as having no episodes, and the library was saved as whole for 24 hours. Against a stub server, one HTTP 500 lost a 750 episode show: nothing on screen said so and a reload did not ask for it again. With only a TV library and every show failing, the page said the server had no content and saved the empty library. This is the web side of the first half of #393, which reports it on Android.
+
+**Changed.**
+- `plex-tuner.html`: a show that fails is read once more after the rest of its library, and its episodes go back where the server lists it, because the day's schedule is built from that order. A show that fails twice is named in the console and GUIDE READY is not announced, as for a lost library. If nothing at all was read, the error screen shows.
+- `plex-tuner.html`: a library missing shows is saved, marked `incomplete`. The next visit opens on it at once and reads the server again behind the guide. Not saving it, as for a lost library, would cost a full read on every visit for as long as one show stays broken.
+- `scripts/plex-section-failures-browser-smoke.mjs`: 18 checks for the above. 13 of them fail without the change.
+
+**Half-done.** Checked in headless Chromium against a stub, not a real Plex. The guide itself still does not say that shows are missing; that needs wording. The Jellyfin and Emby scan has the same catch around a show's episodes and is not changed here. The second half of #393 (a saved address that stops working) is not touched.
+
+**Next.** A decision on the on-screen wording, and the same fix for Jellyfin and Emby.
+
 ## 2026-12-24 (Apple TV 1.0.36 is live: site, README and changelog)
 
 **Shipped.** Apple TV 1.0.36 (build 61) is READY_FOR_SALE on the App Store, read from the App Store Connect API on 2026-12-24. Built from `4599640f`, which is the store branch point `f67b51e4` plus `channels.json` v53.

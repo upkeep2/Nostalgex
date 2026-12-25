@@ -11981,14 +11981,15 @@
   // config) threw, and the page blamed the server (#152). IndexedDB has no such ceiling, so
   // a library of any size is cached whole, summaries included. Anything that ends a session
   // has to clear this: see signOut().
-  function saveLibraryCache(items) {
+  /** `incomplete`: some shows did not load. The next visit opens on this copy and reads the server again behind it. */
+  function saveLibraryCache(items, { incomplete = false } = {}) {
     // Enrichment has its own cache (IndexedDB, see nostalgex-enrichment.js); keep it
     // out of this one so it is not stored twice.
     items = items.map(it => (it && it.enrichment ? { ...it, enrichment: undefined } : it));
     // skippedNoRuntime rides along so the library line in Settings survives a reload (an
     // older cache without it reads as 0, no version bump needed).
     lastLibraryLoadAt = Date.now();
-    const payload = { v: LIBRARY_CACHE_VERSION, ts: Date.now(), url: plexServerUrl, items, skippedNoRuntime: librarySkippedNoRuntime, scanRevision: LIBRARY_SCAN_REVISION };
+    const payload = { v: LIBRARY_CACHE_VERSION, ts: Date.now(), url: plexServerUrl, items, skippedNoRuntime: librarySkippedNoRuntime, scanRevision: LIBRARY_SCAN_REVISION, incomplete };
     // Not awaited: the guide builds while this writes. It never throws; when it cannot cache,
     // the next visit reads the library from the server, which is what happened before the
     // cache persisted at all.
@@ -12074,10 +12075,10 @@
       const { ts, url, items } = parsed;
       if (parsed.v !== LIBRARY_CACHE_VERSION) return null;
       if (url !== plexServerUrl) return null;
-      const stale = Date.now() - ts > LIBRARY_CACHE_TTL || parsed.scanRevision !== LIBRARY_SCAN_REVISION;
+      const stale = Date.now() - ts > LIBRARY_CACHE_TTL || parsed.scanRevision !== LIBRARY_SCAN_REVISION || parsed.incomplete === true;
       if (stale && !allowStale) return null;
       restoreSeTags(items);
-      return { items, ts, stale, skippedNoRuntime: Number(parsed.skippedNoRuntime) || 0 };
+      return { items, ts, stale, incomplete: parsed.incomplete === true, skippedNoRuntime: Number(parsed.skippedNoRuntime) || 0 };
     } catch (e) {
       return null;
     }
@@ -12119,7 +12120,7 @@
     });
 
     allItemsCache = allItems;
-    if (!options.skipCacheSave) saveLibraryCache(allItems);
+    if (!options.skipCacheSave) saveLibraryCache(allItems, { incomplete: options.incomplete });
     // Yesterday's stored day stays: the programme running over midnight is on air from it, and a refresh just after midnight
     // must not blank it (#315). Today is packed again from the new pool, starting when that programme ends.
     if (!options.skipManifestClear) NostalgexDailyManifest.clearManifests(manifestServerKey(), { keepDayKey: NostalgexDailyManifest.previousLocalDayKey(Date.now()) });
@@ -13380,6 +13381,9 @@
   }
   async function scanOnePlexServerSections(server, LL, baseItemCount, multiServer, lostSections = []) {
     let lastSectionError = null;
+    let lastShowError = null;
+    const lostShows = [];
+    lostSections.shows = lostSections.shows || [];   // for the caller, across servers
     // Sends X-Plex-Container-Size like the section pages below (Trello N-038); the helper pages.
     const NC = globalThis.NostalgexCollections;
     const allSections = await NC.fetchPlexPaged(
@@ -13426,12 +13430,9 @@
         if (section.type === 'show') {
           const BATCH_SIZE = 5;
           let episodeCount = 0;
-          for (let b = 0; b < items.length; b += BATCH_SIZE) {
-            const batch = items.slice(b, b + BATCH_SIZE);
-            const batchResults = await Promise.all(
-              batch.map(async (show) => {
+          // One show's episodes, or null when the server did not give them.
+          const readShow = async (show) => {
                 const showGenres = (show.Genre || []).map(g => g.tag);
-                showGenres.forEach(g => { discoveredGenres[g] = (discoveredGenres[g] || 0) + 1; });
                 // Episodes take the show's TMDB id, as PlexMediaItem does on tvOS
                 // (`tmdbID: show.tmdbID`). allLeaves carries no show Guid array.
                 const showTmdb = channelFilter() ? channelFilter().parseTmdbIdFromPlex(show, false) : null;
@@ -13517,12 +13518,19 @@
                   }).filter(Boolean);
                 } catch (err) {
                   console.warn(`Failed to fetch episodes for ${show.title}:`, err);
-                  return [];
+                  lastShowError = err;
+                  return null;
                 }
-              })
-            );
+          };
 
-            batchResults.forEach(eps => {
+          const failedShows = [];   // { show, at }: `at` is where its episodes belong in serverItems
+          for (let b = 0; b < items.length; b += BATCH_SIZE) {
+            const batch = items.slice(b, b + BATCH_SIZE);
+            batch.forEach(show => (show.Genre || []).forEach(({ tag }) => { discoveredGenres[tag] = (discoveredGenres[tag] || 0) + 1; }));
+            const batchResults = await Promise.all(batch.map(readShow));
+
+            batchResults.forEach((eps, i) => {
+              if (!eps) { failedShows.push({ show: batch[i], at: serverItems.length }); return; }
               serverItems.push(...eps);
               episodeCount += eps.length;
             });
@@ -13531,6 +13539,16 @@
             if (scanIsAbandoned()) throw abandonedScanError();   // this section is lost; the shows read so far stay
             LL.setPhase('scanningLibrary', `${serverPrefix}${section.title} · ${episodeCount} eps`);
           }
+
+          // A show that failed is asked for once more, now that the rest are read. One that fails again is lost.
+          for (let b = 0; b < failedShows.length && !scanIsAbandoned(); b += BATCH_SIZE) {
+            await Promise.all(failedShows.slice(b, b + BATCH_SIZE).map(async (failed) => { failed.eps = await readShow(failed.show); }));
+          }
+          lostShows.push(...failedShows.filter(f => !f.eps).map(f => `${serverPrefix}${f.show.title}`));
+          // The schedule is built from the server's order, so a show read late goes in its place. Last first, so each `at` still holds.
+          for (const { at, eps } of failedShows.reverse()) if (eps) serverItems.splice(at, 0, ...eps);
+          LL.state.scanItemsFound = baseItemCount + serverItems.length;
+          if (scanIsAbandoned()) throw abandonedScanError();
           continue;
         }
 
@@ -13623,8 +13641,10 @@
       }
     }
 
-    // Every section failing is a failure of the scan, not a library with nothing in it.
-    if (serverItems.length === 0 && lostSections.length > 0 && lastSectionError) throw lastSectionError;
+    lostSections.shows.push(...lostShows);
+    // Every section or show failing is a failure of the scan, not a library with nothing in it.
+    const lastError = lastSectionError || lastShowError;
+    if (serverItems.length === 0 && (lostSections.length > 0 || lostShows.length > 0) && lastError) throw lastError;
     return serverItems;
   }
 
@@ -13697,9 +13717,11 @@
     if (lostSections.length) {
       console.warn(`[Nostalgex] lost ${lostSections.length} section(s), ${lostSections.join(', ')}; kept ${merged.length} items from the others`);
     }
+    const lostShows = lostSections.shows || [];
+    if (lostShows.length) console.warn(`[Nostalgex] lost ${lostShows.length} show(s), ${lostShows.join(', ')}; kept ${merged.length} items`);
 
     librarySkippedNoRuntime = scanSkippedNoRuntime;
-    if ((lostSections.length || lostSections.abandoned) && (!options.isCurrent || options.isCurrent())) LL.session.cutShort = true;   // GUIDE READY is for a read that ended whole
+    if ((lostSections.length || lostShows.length || lostSections.abandoned) && (!options.isCurrent || options.isCurrent())) LL.session.cutShort = true;   // GUIDE READY is for a read that ended whole
     let allItems = await finalizeLibraryWithMusicBrainz(merged, {
       isCurrent: options.isCurrent,
       buildAllChannels: buildAll,
@@ -13707,6 +13729,8 @@
       skipMarkComplete: background || lostSections.abandoned === true,
       // A library that lost a section is not saved as the whole library: the next visit reads it again.
       skipCacheSave: lostSections.length > 0,
+      // One that lost only shows is saved, so one broken show does not cost a full read on every visit.
+      incomplete: lostShows.length > 0,
     });
 
     if (options.isCurrent && !options.isCurrent()) throw supersededLoad();
@@ -13784,7 +13808,7 @@
         LL.show();
         LL.refreshStepRail(false);
         LL.setPhase('preparing', cached.stale ? 'Cached library' : 'Loading cache');
-        await finalizeLibraryWithMusicBrainz(cached.items, { buildAllChannels: LL.isFirstLibraryLoad() });
+        await finalizeLibraryWithMusicBrainz(cached.items, { buildAllChannels: LL.isFirstLibraryLoad(), incomplete: cached.incomplete });
         LL.hide();
         tuneFirstOrShowEmpty();
         if (cached.stale) fetchPlexLibraryFresh();
