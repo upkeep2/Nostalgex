@@ -3,6 +3,16 @@
 Why things changed, and what state they were left in. Newest first.
 Commits carry the detail of *what*; this carries the *why*.
 
+## 2026-12-26 (web tuner: a library that failed to load is not skipped as "nothing changed")
+
+**Why.** The page looks for changes every 6 hours, and on Plex skips the read when the server's fingerprint is the one it stored. The fingerprint was stored even when a library had failed during that read. Nothing changes on the server when a request fails, so the next checks matched and the missing library stayed out of the guide until the 24 hour cap. The same happened when a library failed while the page opened, against the fingerprint of an earlier visit.
+
+**Changed.**
+- `plex-tuner.html`: a read that lost a library, or was given up on, removes the stored fingerprint and does not store a new one. The next check, 6 hours later, reads again.
+- `scripts/library-refresh-browser-smoke.mjs`: a library that fails once, during a refresh and while the page opens, is back at the next check. Both fail without the change. The steps now wait for a running read to end before moving the clock; with fixed waits the 24 hour step failed on a busy machine.
+
+**State.** Checked in headless Chromium against a stub server. Jellyfin and Emby have no fingerprint and were not affected.
+
 ## 2026-12-24 (Apple TV 1.0.36 is live: site, README and changelog)
 
 **Shipped.** Apple TV 1.0.36 (build 61) is READY_FOR_SALE on the App Store, read from the App Store Connect API on 2026-12-24. Built from `4599640f`, which is the store branch point `f67b51e4` plus `channels.json` v53.

@@ -10847,7 +10847,7 @@
         if (LR.shouldSkipRefresh(nowSec - lastLibraryLoadAt / 1000, stored, current, LR.HARD_CAP_SECONDS)) return;
       }
       await fetchLibraryFromServer({ background: true, buildAllChannels: true });
-      if (current) lsSet(LIBRARY_SIGNATURE_KEY, current);
+      if (current && !globalThis.NostalgexLibraryLoad.session.cutShort) lsSet(LIBRARY_SIGNATURE_KEY, current);   // only for a library read whole
       renderActiveGuide();
       if (typeof refreshLibraryRows === 'function') refreshLibraryRows();
     } catch (err) {
@@ -13699,7 +13699,10 @@
     }
 
     librarySkippedNoRuntime = scanSkippedNoRuntime;
-    if ((lostSections.length || lostSections.abandoned) && (!options.isCurrent || options.isCurrent())) LL.session.cutShort = true;   // GUIDE READY is for a read that ended whole
+    if ((lostSections.length || lostSections.abandoned) && (!options.isCurrent || options.isCurrent())) {
+      LL.session.cutShort = true;   // GUIDE READY is for a read that ended whole
+      localStorage.removeItem(LIBRARY_SIGNATURE_KEY);   // nor may "nothing changed on the server" skip the read that would get the rest
+    }
     let allItems = await finalizeLibraryWithMusicBrainz(merged, {
       isCurrent: options.isCurrent,
       buildAllChannels: buildAll,

@@ -5,7 +5,8 @@
  * The Apple TV checks every 15 minutes and reads the library again once 6 hours have passed, in the background with the guide
  * staying up; on Plex it first asks for a fingerprint of the sections and skips the read while nothing changed, up to a 24 hour
  * cap. This runs a Plex-shaped stub through that: a film added on the server shows up after about 6 hours with no reload, no
- * loading screen and no retune; an unchanged library is not read again at the next check; the 24 hour cap reads it anyway.
+ * loading screen and no retune; an unchanged library is not read again at the next check; the 24 hour cap reads it anyway. A read
+ * that lost a library does not count as having read it: the next check reads again although nothing on the server changed.
  *
  * Needs Playwright (not a dependency): PLAYWRIGHT=/path/to/playwright/index.mjs, or a resolvable `playwright`.
  * Run: `npm run test:library-refresh:browser`.
@@ -25,6 +26,7 @@ const film = (n, title, container, container2 = container) => ({
 const library = [film(1, "Pick Test", "mkv"), film(2, "Sidecar Test", "mp4"), film(3, "Two Tracks Test", "mp4")];
 let contentChangedAt = 100;
 let allCalls = 0, sectionCalls = 0;
+let second = false, secondFails = false, secondCalls = 0;   // a second library, and whether it answers 500
 for (let i = 4; i < 12; i++) library.push(film(i, `Filler ${i}`, "mp4"));
 const aud = (id, lang, title, selected, channels = 2) => ({ id, streamType: 2, languageCode: lang, codec: "aac", channels, selected, title, displayTitle: `${lang} (AAC Stereo)` });
 const streams = {
@@ -46,7 +48,12 @@ const plex = http.createServer((req, res) => {
   if (u.pathname === "/identity") { res.setHeader("Content-Type", "application/json"); return res.end(JSON.stringify({ MediaContainer: { machineIdentifier: "stub-plex", version: "1.43.4" } })); }
   if (u.pathname.startsWith("/library/streams/")) { res.setHeader("Content-Type", "text/plain"); return res.end(SRT); }
   res.setHeader("Content-Type", "application/json");
-  if (u.pathname === "/library/sections") { sectionCalls += 1; return res.end(JSON.stringify({ MediaContainer: { Directory: [{ key: "1", title: "Movies", type: "movie", updatedAt: 50, scannedAt: Date.now(), contentChangedAt }] } })); }
+  if (u.pathname === "/library/sections") { sectionCalls += 1; return res.end(JSON.stringify({ MediaContainer: { Directory: [{ key: "1", title: "Movies", type: "movie", updatedAt: 50, scannedAt: Date.now(), contentChangedAt }, ...(second ? [{ key: "2", title: "Classics", type: "movie", updatedAt: 60, contentChangedAt: 60 }] : [])] } })); }
+  if (u.pathname === "/library/sections/2/all") {
+    secondCalls += 1;
+    if (secondFails) { res.writeHead(500); return res.end("{}"); }
+    return res.end(JSON.stringify({ MediaContainer: { size: 1, totalSize: 1, Metadata: [film(500, "From The Second Library", "mp4")] } }));
+  }
   if (u.pathname === "/library/sections/1/all") { allCalls += 1; return res.end(JSON.stringify({ MediaContainer: { size: library.length, totalSize: library.length, Metadata: library } })); }
   const m = /^\/library\/metadata\/(\d+)$/.exec(u.pathname);
   if (m) return res.end(JSON.stringify({ MediaContainer: { Metadata: [{ ratingKey: m[1], Media: [{ Part: [{ Stream: streams[m[1]] || [] }] }] }] } }));
@@ -111,6 +118,10 @@ try {
   const n0 = (await titles()).length;
   const all0 = allCalls;
 
+  // A check or a read still running when the clock jumps is not started again, so each jump waits for it, before and after.
+  const settled = () => page.waitForFunction(() => !libraryRefreshRunning, null, { timeout: 20000 });
+  const nextCheck = async () => { await settled(); await page.clock.fastForward("06:30:00"); await settled(); };
+
   // 1. A film added on the server; about 6 hours pass.
   library.push(film(99, "Added On The Server", "mp4")); contentChangedAt = 200;
   await page.clock.fastForward("05:30:00");
@@ -126,24 +137,47 @@ try {
 
   // 2. Nothing changed: the next check asks for the fingerprint and does not read.
   const all1 = allCalls, sections1 = sectionCalls;
-  await page.clock.fastForward("06:30:00");
-  await page.waitForTimeout(1500);
+  await nextCheck();
   check("6 hours on, nothing changed: the fingerprint is asked, the library is not read", sectionCalls > sections1 && allCalls === all1, `${sectionCalls} vs ${sections1}, ${allCalls} vs ${all1}`);
 
   // 3. A change shows at the next check.
   library.push(film(100, "Added Later", "mp4")); contentChangedAt = 300;
-  await page.clock.fastForward("06:30:00");
-  await page.waitForFunction(() => allItemsCache.some((i) => i.title === "Added Later"), null, { timeout: 20000 }).catch(() => {});
+  await nextCheck();
   check("a change at the next check is read", (await titles()).includes("Added Later"), String(allCalls));
 
   // 4. The 24 hour cap reads it even when nothing changed.
   const all3 = allCalls;
-  await page.clock.fastForward("06:30:00");
-  await page.waitForTimeout(1000);
+  await nextCheck();
   check("unchanged and under the cap: not read", allCalls === all3, `${allCalls} vs ${all3}`);
   await page.clock.fastForward("18:30:00");
-  await page.waitForTimeout(2500);
+  await settled();
   check("past 24 hours with nothing changed: read once", allCalls > all3, `${allCalls} vs ${all3}`);
+
+  // 5. A library that fails during a read is read at the next check, though the server says nothing changed since.
+  const hasSecond = async () => (await titles()).includes("From The Second Library");
+  second = true; secondFails = true;
+  await nextCheck();
+  check("a second library was asked for and failed", secondCalls > 0 && !(await hasSecond()), String(secondCalls));
+  secondFails = false;
+  const second5 = secondCalls;
+  await nextCheck();
+  check("6 hours later it is read again and its film is in the library", await hasSecond(), `asked ${secondCalls - second5} more times`);
+  const all5 = allCalls;
+  await nextCheck();
+  check("once it has been read whole, an unchanged server is left alone again", allCalls === all5, `${allCalls} vs ${all5}`);
+
+  // 6. The same when it is lost while the page opens: the fingerprint kept from the last whole read is not an answer for this one.
+  secondFails = true;
+  await page.evaluate(() => clearLibraryCache());
+  await page.waitForTimeout(500);
+  const second6 = secondCalls;
+  await page.reload();
+  await page.waitForFunction(() => typeof allItemsCache !== "undefined" && allItemsCache.length >= 3 && typeof currentChannel !== "undefined" && currentChannel, null, { timeout: 30000 });
+  await page.waitForTimeout(1500);
+  check("the page opens without the second library", secondCalls > second6 && !(await hasSecond()), String(secondCalls - second6));
+  secondFails = false;
+  await nextCheck();
+  check("6 hours later it is read again, and its film is back", await hasSecond(), `asked ${secondCalls - second6} times`);
   check("no page errors", errors.length === 0, errors.join(" | "));
   await ctx.close();
 } catch (err) {
