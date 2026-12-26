@@ -15,6 +15,10 @@
  * cache-restore work outside any try/catch), which must leave the loading screen up and
  * never show the error screen.
  *
+ * Also: opening the page on the saved library does not make that copy any younger. It keeps
+ * the time it was read from the server, so it still goes stale after 24 hours for a viewer
+ * who opens the page every day.
+ *
  * Needs Playwright (not a dependency): PLAYWRIGHT=/path/to/playwright/index.mjs, or a
  * resolvable `playwright`. Run: `npm run test:cache-restore-crash`.
  */
@@ -35,6 +39,7 @@ const film = (n, title, genres) => ({
 });
 const library = Array.from({ length: 10 }, (_, i) => film(i, `Reel ${i + 1}`, ["Action"]));
 
+let movieReads = 0;   // how many times the library's titles were asked for
 const jellyfin = http.createServer((req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Headers", "*");
@@ -43,6 +48,7 @@ const jellyfin = http.createServer((req, res) => {
   const url = req.url;
   if (url.startsWith("/System/Info/Public")) return res.end(JSON.stringify({ ServerName: "lab", Version: "10.10.7", ProductName: "Jellyfin Server", Id: "lab" }));
   if (url.startsWith("/UserViews")) return res.end(JSON.stringify({ Items: [{ Id: "movies", Name: "Movies", CollectionType: "movies" }], TotalRecordCount: 1 }));
+  if (url.includes("IncludeItemTypes=Movie")) movieReads += 1;
   if (url.includes("IncludeItemTypes=Movie")) return res.end(JSON.stringify({ Items: library, TotalRecordCount: library.length }));
   res.end(JSON.stringify({ Items: [], TotalRecordCount: 0 }));
 });
@@ -180,6 +186,48 @@ check("fixed: the connect screen comes back", fixed.state.connectShown === true,
 check("fixed: the loading screen is hidden, not left frozen", fixed.state.loadingHidden === true, JSON.stringify(fixed.state));
 check("fixed: the crash reaches the page as a caught error, not an uncaught one", fixed.errors.length === 0, fixed.errors.join(" | "));
 check("fixed: the console names the branch that failed", fixed.consoleErrors.some((m) => m.includes("cache-restore")), fixed.consoleErrors.join(" | "));
+
+// ── The age of the saved library ──
+{
+  const HOUR = 3600000;
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await ctx.route((u) => !u.hostname.match(/^(127\.0\.0\.1|localhost)$/), (route) => route.abort());
+  await ctx.addInitScript(([url]) => {
+    localStorage.setItem("plex90_saved_auth", JSON.stringify({ token: "t", serverUrl: url, serverName: "lab", backend: "jellyfin", jellyfinUserId: "u" }));
+  }, [api]);
+  const page = await ctx.newPage();
+  const loaded = async () => {
+    await page.waitForFunction(() => typeof allItemsCache !== "undefined" && allItemsCache.length === 10
+      && document.getElementById("loading-library").style.display === "none", null, { timeout: 30000 });
+    await page.waitForTimeout(1500);   // the save is not awaited by the page
+  };
+  /** Hours since the saved copy says it was read. */
+  const savedAge = () => page.evaluate(async (hour) => (Date.now() - (await NostalgexStorage.libraryCache.load()).ts) / hour, HOUR);
+  /** Rewrites the saved copy as one read `hours` ago, then opens the page again. Returns how many times the titles were asked for. */
+  const reopenAged = async (hours) => {
+    await page.evaluate(async (ms) => {
+      const saved = await NostalgexStorage.libraryCache.load();
+      await NostalgexStorage.libraryCache.save({ ...saved, ts: Date.now() - ms });
+    }, hours * HOUR);
+    const before = movieReads;
+    await page.reload();
+    await loaded();
+    return movieReads - before;
+  };
+  await page.goto(`${base}/plex-tuner.html`);
+  await loaded();
+  check("a library just read is saved with that time", (await savedAge()) < 0.1, String(await savedAge()));
+  const reads23 = await reopenAged(23);
+  const age23 = await savedAge();
+  check("a copy read 23 hours ago opens without asking the server", reads23 === 0, String(reads23));
+  check("and opening it does not make it younger", age23 > 22.9 && age23 < 23.1, `${age23.toFixed(2)} hours`);
+  const age = await page.evaluate((hour) => (Date.now() - lastLibraryLoadAt) / hour, HOUR);
+  check("nor does the check for changes think it was just read", age > 22.9 && age < 23.1, `${age.toFixed(2)} hours`);
+  const reads25 = await reopenAged(25);
+  check("a copy read 25 hours ago is read again behind the guide", reads25 === 1, String(reads25));
+  check("and is saved with the time of that read", (await savedAge()) < 0.1, `${(await savedAge()).toFixed(2)} hours`);
+  await ctx.close();
+}
 
 const preFix = await run({ query: "?preFix" });
 check("negative control (pre-fix code): the same crash times out instead of showing the error screen", preFix.timedOut === true, JSON.stringify(preFix.state));

@@ -13784,7 +13784,8 @@
         LL.show();
         LL.refreshStepRail(false);
         LL.setPhase('preparing', cached.stale ? 'Cached library' : 'Loading cache');
-        await finalizeLibraryWithMusicBrainz(cached.items, { buildAllChannels: LL.isFirstLibraryLoad() });
+        // Not saved again: that would date the copy from this visit, and one opened every day would never be 24 hours old.
+        await finalizeLibraryWithMusicBrainz(cached.items, { buildAllChannels: LL.isFirstLibraryLoad(), skipCacheSave: true });
         LL.hide();
         tuneFirstOrShowEmpty();
         if (cached.stale) fetchPlexLibraryFresh();

@@ -3,6 +3,16 @@
 Why things changed, and what state they were left in. Newest first.
 Commits carry the detail of *what*; this carries the *why*.
 
+## 2026-12-26 (web tuner: opening the page no longer makes the saved library look new)
+
+**Why.** The saved library is good for 24 hours, and the page that opens on it saved it again with the current time. A viewer who opened the tuner at least once a day kept the first copy for good, and the check for changes on the server started its 6 hours over at each visit. A copy written by an older scan was also marked as current by being opened, so the read it was waiting for was only tried once. Measured: a copy 23 hours old was 0 hours old after a reload.
+
+**Changed.**
+- `plex-tuner.html`: a library restored from the saved copy is not saved again.
+- `scripts/cache-restore-crash-browser-smoke.mjs`: a copy read 23 hours ago opens without asking the server and stays 23 hours old; one read 25 hours ago is read again behind the guide. Two of these checks fail without the change.
+
+**State.** Checked in headless Chromium against a stub server. Viewers who come back daily will now see one background read a day, which is what the 24 hours were for.
+
 ## 2026-12-24 (Apple TV 1.0.36 is live: site, README and changelog)
 
 **Shipped.** Apple TV 1.0.36 (build 61) is READY_FOR_SALE on the App Store, read from the App Store Connect API on 2026-12-24. Built from `4599640f`, which is the store branch point `f67b51e4` plus `channels.json` v53.
