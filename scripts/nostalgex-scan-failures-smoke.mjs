@@ -14,6 +14,9 @@
  *   - a later page of a library fails: the pages already read are kept, and the loss is named;
  *   - every library fails: the scan throws, so the page shows its error and not the empty screen;
  *   - a refused sign-in (401, 403) ends the scan with plexStatus, as it does on Plex;
+ *   - a show whose episodes fail once is read again, and lands where the server lists it;
+ *   - a show that fails twice is named, the rest load, and the library is saved as incomplete;
+ *   - every show failing is an error, not a library with nothing in it;
  *   - a healthy scan, and a healthy empty library, are as before and are cached.
  * The Plex side is scripts/plex-section-failures-browser-smoke.mjs.
  *
@@ -57,6 +60,7 @@ async function scan(serve) {
   let items = null;
   let options = null;
   const warnings = [];
+  const session = {};
   const env = {
     fetch: async (url) => {
       const r = serve(url);
@@ -64,7 +68,7 @@ async function scan(serve) {
     },
     NostalgexLibraryLoad: {
       show() {}, hide() {}, refreshStepRail() {}, async pulsePhase() {}, setPhase() {},
-      isFirstLibraryLoad: () => false, state: {}, session: {},
+      isFirstLibraryLoad: () => false, state: {}, session,
     },
     NostalgexMusicBrainz: globalThis.NostalgexMusicBrainz,
     finalizeLibraryWithMusicBrainz: async (list, opts) => { items = list; options = opts; return list; },
@@ -94,9 +98,9 @@ async function scan(serve) {
       () => undefined, () => false, () => {}, () => {}, () => {}, () => new Error("abandoned"),
     );
   } catch (error) {
-    return { error, items, options, warnings };
+    return { error, items, options, warnings, session };
   }
-  return { items, options, warnings };
+  return { items, options, warnings, session };
 }
 
 const TICKS = (min) => min * 60 * 10000000;
@@ -177,6 +181,46 @@ for (const code of [401, 403]) {
 {
   const r = await scan(stub({ "lib-b": 401 }));
   check("HTTP 401 on one library still ends the scan (the sign-in is gone, not one library)", r.error && r.error.plexStatus === 401, String(r.error));
+}
+
+// ── Shows: each one's episodes are a request of their own ──
+{
+  const SHOWS = ["s1", "s2", "s3", "s4", "s5", "s6", "s7"];
+  const episode = (show, n) => ({ ...film(`${show}e${n}`, `Episode ${n}`), Type: "Episode", ParentIndexNumber: 1, IndexNumber: n, RunTimeTicks: TICKS(22) });
+  /** A server with one TV library. `failing` says how many more times each show's episodes fail, and with what. */
+  const tvStub = (failing, status = 500, reads = []) => (url) => {
+    const u = new URL(url, "http://server.invalid");
+    if (u.pathname.endsWith("/UserViews")) return { status: 200, body: { Items: [{ Id: "lib-tv", Name: "TV Shows", CollectionType: "tvshows" }], TotalRecordCount: 1 } };
+    const parent = u.searchParams.get("ParentId");
+    if (parent === "lib-tv") return { status: 200, body: { Items: SHOWS.map((id) => ({ Id: id, Name: `Show ${id}`, Type: "Series", Genres: ["Comedy"] })), TotalRecordCount: SHOWS.length } };
+    reads.push(parent);
+    if (failing[parent] > 0) { failing[parent] -= 1; return { status, body: {} }; }
+    return { status: 200, body: { Items: [1, 2, 3].map((n) => episode(parent, n)), TotalRecordCount: 3 } };
+  };
+  const order = (r) => (r.items || []).map((i) => i.ratingKey).join();
+  const whole = await scan(tvStub({}));
+  check("shows, healthy: every episode, and the library is saved as whole", whole.items && whole.items.length === 21 && !whole.options.skipCacheSave && !whole.options.incomplete, JSON.stringify(whole.options));
+
+  const reads = [];
+  const once = await scan(tvStub({ s2: 1, s6: 1 }, 500, reads));
+  check("shows that fail once: they are asked for again", reads.filter((r) => r === "s2").length === 2 && reads.filter((r) => r === "s1").length === 1, reads.join());
+  check("shows that fail once: every episode, in the server's order", order(once) === order(whole), order(once));
+  check("shows that fail once: saved as whole, with no loss named", once.options && !once.options.incomplete && !once.warnings.some((w) => /lost/.test(w)), once.warnings.join(" | "));
+
+  const twice = await scan(tvStub({ s2: 9 }));
+  check("a show that keeps failing: the other shows' 18 episodes load", twice.items && twice.items.length === 18, String(twice.items && twice.items.length));
+  check("a show that keeps failing: it is named", twice.warnings.some((w) => /lost 1 show/.test(w) && /Show s2/.test(w)), twice.warnings.join(" | "));
+  check("a show that keeps failing: the library is saved, as incomplete", twice.options && !twice.options.skipCacheSave && twice.options.incomplete === true, JSON.stringify(twice.options));
+  check("a show that keeps failing: GUIDE READY is not announced", twice.session.cutShort === true, JSON.stringify(twice.session));
+
+  const none = await scan(tvStub(Object.fromEntries(SHOWS.map((s) => [s, 9]))));
+  check("every show failing: the scan throws, and no guide is built from nothing", !!none.error && none.items === null, `${none.error} ${none.items && none.items.length}`);
+
+  // One show refused is that show. A sign-in that is gone refuses them all, and then the page has to say so.
+  const refusedOne = await scan(tvStub({ s2: 9 }, 401));
+  check("HTTP 401 on one show: the others load and the sign-in is kept", !refusedOne.error && refusedOne.items.length === 18 && refusedOne.options.incomplete === true, String(refusedOne.error));
+  const refusedAll = await scan(tvStub(Object.fromEntries(SHOWS.map((s) => [s, 9])), 401));
+  check("HTTP 401 on every show: the scan throws with plexStatus 401", refusedAll.error && refusedAll.error.plexStatus === 401, String(refusedAll.error));
 }
 
 if (failures.length) {

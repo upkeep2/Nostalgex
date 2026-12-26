@@ -12850,6 +12850,8 @@
     // Libraries the server did not answer for, by name. A scan that lost some keeps the rest
     // and is not cached; one that lost everything is a failure, not an empty library.
     const lostViews = [];
+    const lostShows = [];   // shows whose episodes did not come, asked twice
+    let lastShowError = null;
     let scanningViewName = 'Library';
     let lastViewError = null;
 
@@ -13032,11 +13034,9 @@
           const series = await fetchItems(view.Id, NostalgexJellyfinUrls.itemTypes(type));
           const BATCH_SIZE = 5;
           let episodeCount = 0;
-          for (let b = 0; b < series.length; b += BATCH_SIZE) {
-            const batch = series.slice(b, b + BATCH_SIZE);
-            const batchResults = await Promise.all(batch.map(async (show) => {
+          // One show's episodes, or null when the server did not give them.
+          const readShow = async (show) => {
               const showGenres = show.Genres || [];
-              showGenres.forEach(g => { discoveredGenres[g] = (discoveredGenres[g] || 0) + 1; });
               const showTmdb = tmdbFromProviderIds(show.ProviderIds);
               try {
                 const episodes = await fetchItems(show.Id, 'Episode');
@@ -13095,13 +13095,37 @@
                     doviProfile: mi.doviProfile,
                   };
                 }).filter(Boolean);
-              } catch (e) { return []; }
-            }));
-            batchResults.forEach(eps => { allItems.push(...eps); episodeCount += eps.length; });
+              } catch (err) {
+                console.warn(`Failed to fetch episodes for ${show.Name}:`, err);
+                lastShowError = err;
+                return null;
+              }
+          };
+
+          const failedShows = [];   // { show, at }: `at` is where its episodes belong in allItems
+          for (let b = 0; b < series.length; b += BATCH_SIZE) {
+            const batch = series.slice(b, b + BATCH_SIZE);
+            batch.forEach(show => (show.Genres || []).forEach(g => { discoveredGenres[g] = (discoveredGenres[g] || 0) + 1; }));
+            const batchResults = await Promise.all(batch.map(readShow));
+            batchResults.forEach((eps, i) => {
+              if (!eps) { failedShows.push({ show: batch[i], at: allItems.length }); return; }
+              allItems.push(...eps);
+              episodeCount += eps.length;
+            });
             LL.state.scanItemsFound = allItems.length;
             if (scanIsAbandoned()) throw abandonedScanError();   // this library is lost; the shows read so far stay
             LL.setPhase('scanningLibrary', `${view.Name} · ${episodeCount} eps`);
           }
+
+          // A show that failed is asked for once more, now that the rest are read. One that fails again is lost.
+          for (let b = 0; b < failedShows.length && !scanIsAbandoned(); b += BATCH_SIZE) {
+            await Promise.all(failedShows.slice(b, b + BATCH_SIZE).map(async (failed) => { failed.eps = await readShow(failed.show); }));
+          }
+          lostShows.push(...failedShows.filter(f => !f.eps).map(f => f.show.Name || 'Unknown'));
+          // The schedule is built from the server's order, so a show read late goes in its place. Last first, so each `at` still holds.
+          for (const { at, eps } of failedShows.reverse()) if (eps) allItems.splice(at, 0, ...eps);
+          LL.state.scanItemsFound = allItems.length;
+          if (scanIsAbandoned()) throw abandonedScanError();
         } else {
           // Jellyfin (and Emby) file a music video library's items as MusicVideo, so asking it
           // for Movie alone returned nothing and HIGH ROTATION stayed empty (I-067). Ask for
@@ -13182,9 +13206,10 @@
 
     if (lostViews.length) {
       console.warn(`[${backendDisplayName()}] lost ${lostViews.length} library(ies), ${lostViews.join(', ')}; kept ${allItems.length} items from the others`);
-      // Nothing read at all is a failure, not an empty library with a "no content" screen.
-      if (allItems.length === 0) throw lastViewError || new Error('Every library failed to load');
     }
+    if (lostShows.length) console.warn(`[${backendDisplayName()}] lost ${lostShows.length} show(s), ${lostShows.join(', ')}; kept ${allItems.length} items`);
+    // Nothing read at all is a failure, not an empty library with a "no content" screen.
+    if (allItems.length === 0 && (lostViews.length || lostShows.length)) throw lastViewError || lastShowError || new Error('Every library failed to load');
 
     const withTmdb = allItems.filter(i => i.tmdbID).length;
     console.log(`[${backendDisplayName()}] LIBRARY: ${allItems.length} items, ${withTmdb} with tmdbID`);
@@ -13195,7 +13220,7 @@
     }
 
     librarySkippedNoRuntime = scanSkippedNoRuntime;
-    if ((scanWasAbandoned || lostViews.length) && (!options.isCurrent || options.isCurrent())) LL.session.cutShort = true;   // GUIDE READY is for a read that ended whole
+    if ((scanWasAbandoned || lostViews.length || lostShows.length) && (!options.isCurrent || options.isCurrent())) LL.session.cutShort = true;   // GUIDE READY is for a read that ended whole
     allItems = await finalizeLibraryWithMusicBrainz(allItems, {
       isCurrent: options.isCurrent,
       buildAllChannels: buildAll,
@@ -13203,6 +13228,8 @@
       skipMarkComplete: background || scanWasAbandoned,
       // A library that lost a view is not saved as the whole library: the next visit reads it again.
       skipCacheSave: lostViews.length > 0,
+      // One that lost only shows is saved, so one broken show does not cost a full read on every visit.
+      incomplete: lostShows.length > 0,
     });
     if (options.isCurrent && !options.isCurrent()) throw supersededLoad();
 

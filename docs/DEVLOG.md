@@ -3,6 +3,17 @@
 Why things changed, and what state they were left in. Newest first.
 Commits carry the detail of *what*; this carries the *why*.
 
+## 2026-12-26 (web tuner: a Jellyfin or Emby show that fails to load is no longer dropped in silence)
+
+**Why.** The Jellyfin and Emby scan had the same catch as the Plex one below: a show whose episodes request failed counted as having no episodes, nothing was logged, and the library was saved as whole for 24 hours. With every show failing, the page showed the "no content" screen.
+
+**Changed.**
+- `plex-tuner.html`: the same rule as on Plex. A failed show is read once more after the rest of its library and its episodes go where the server lists it. One that fails twice is named in the console, GUIDE READY is not announced, and the library is saved as `incomplete`, so the next visit reads again behind the guide. If nothing at all was read, the error screen shows.
+- A show that answers 401 or 403 costs that show only. When every request is refused, the page still says that the session ended.
+- `scripts/nostalgex-scan-failures-smoke.mjs`: 11 checks for the above.
+
+**Half-done.** Checked against a stub, not a real Jellyfin or Emby server.
+
 ## 2026-12-25 (web tuner: a Plex show that fails to load is no longer dropped in silence)
 
 **Why.** The Plex scan reads each show's episodes in a request of its own. When one failed, the show counted as having no episodes, and the library was saved as whole for 24 hours. Against a stub server, one HTTP 500 lost a 750 episode show: nothing on screen said so and a reload did not ask for it again. With only a TV library and every show failing, the page said the server had no content and saved the empty library. This is the web side of the first half of #393, which reports it on Android.
