@@ -8773,9 +8773,10 @@
       // channel on screen are not its any more, and it must not retune them.
       if (options.isCurrent && !options.isCurrent()) return;
       allItemsCache = MB.itemsWithDisplayMetadata(allItemsCache);
+      const byMember = new Map(allItemsCache.map(item => [poolMemberKey(item), item]));   // a ratingKey alone is only unique on its own server
       allChannelsUnfiltered.forEach(ch => {
         if (!ch.itemPool?.length) return;
-        ch.itemPool = ch.itemPool.map(item => allItemsCache.find(i => i.ratingKey === item.ratingKey) || item);
+        ch.itemPool = ch.itemPool.map(item => byMember.get(poolMemberKey(item)) || item);
       });
       applyBundleFilter();
       CHANNELS.forEach(ch => {

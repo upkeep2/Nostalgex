@@ -45,6 +45,7 @@
     "test:schedule": "node scripts/nostalgex-schedule-order-smoke.mjs",
     "test:schedule-dst": "node scripts/nostalgex-schedule-dst-smoke.mjs",
     "test:schedule-two-servers": "node scripts/nostalgex-schedule-two-servers-smoke.mjs",
+    "test:music-two-servers": "node scripts/music-two-servers-browser-smoke.mjs",
     "test:schedule-parity": "node scripts/nostalgex-schedule-parity-smoke.mjs",
     "test:episode-order": "node scripts/nostalgex-episode-order-smoke.mjs",
     "test:schedule-lineup": "node scripts/nostalgex-schedule-lineup-smoke.mjs",

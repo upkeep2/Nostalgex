@@ -771,6 +771,18 @@ Release 19 loads 50,000 items on the 512 MB limit with about 30 MB to spare, and
 
 **Half-done.** Not tried on a Windows machine. `test:server-settings` and `test:tuner-version` run `docker/40-config.sh` with `sh`, and the first looks for it in `/usr/bin`, so it is expected to fail there still. The guard is in the builds only, so `npm run dev` without symlinks still serves the text file.
 
+## 2026-12-27 (web tuner: the music lookup no longer swaps titles between two Plex servers)
+
+**Why.** After the first channel is on, the music videos are looked up on MusicBrainz and the new titles are put into every channel. Each title was found in the library by its ratingKey alone, and a Plex ratingKey is only unique on its own server. With two servers on, a title from the second was replaced by whatever the first has under the same number, on every channel. In the test, all eight comedies of the second server became action films of the first.
+
+**Changed.**
+- `plex-tuner.html`: the title is found by server and ratingKey (`poolMemberKey`), through a map instead of a search of the whole library for each title.
+- `scripts/music-two-servers-browser-smoke.mjs` (`npm run test:music-two-servers`): two servers with the same numbers and one music video. The check that every channel keeps its titles fails without the change.
+
+**Half-done.** The saved lookups (`nostalgex_music_video_enrichments_v1`) are still kept by ratingKey alone, so two music videos with the same number on two servers still share one result.
+
+**State.** Checked in headless Chromium against stub servers. Not tried with a real Plex account.
+
 ## 2026-12-24 (Apple TV 1.0.36 is live: site, README and changelog)
 
 **Shipped.** Apple TV 1.0.36 (build 61) is READY_FOR_SALE on the App Store, read from the App Store Connect API on 2026-12-24. Built from `4599640f`, which is the store branch point `f67b51e4` plus `channels.json` v53.
