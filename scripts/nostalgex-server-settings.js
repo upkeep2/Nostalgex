@@ -82,6 +82,10 @@
     try {
       const saved = JSON.parse((local && local.getItem('plex90_saved_auth')) || 'null');
       if (saved) { add(saved.token); add(saved.userToken); }
+      // A Plex account with several servers has a token for each.
+      for (const list of [saved && saved.servers, saved && saved.discoveredServers]) {
+        if (Array.isArray(list)) for (const s of list) { add(s && s.token); add(s && s.accessToken); }
+      }
     } catch (e) { /* none */ }
     return out;
   }

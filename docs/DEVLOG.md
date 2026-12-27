@@ -3,6 +3,19 @@
 Why things changed, and what state they were left in. Newest first.
 Commits carry the detail of *what*; this carries the *why*.
 
+## 2026-12-27 (web tuner: a Plex sign-in with several servers is remembered)
+
+**Why.** `web-tuner.html` saves the sign-in of a Plex account with one server. An account with two or more goes on to the server list in `plex-tuner.html`, and a sign-in started on that page ends there too. Neither was saved: they lived in sessionStorage, so the viewer signed in again each time the tab was closed.
+
+**Changed.**
+- `plex-tuner.html`: the sign-in is saved when the servers are chosen, and again when one is switched on or off in Settings. It is the same `plex90_saved_auth`, with the chosen servers and the list Settings shows added. A new session takes both from it.
+- `plex-tuner.html`: the account's token is noted at the sign-in. It used to be worked out when the servers were chosen, and after a step back to the list it was another server's token, which plex.tv refuses.
+- `scripts/nostalgex-server-settings.js`: the check that keeps tokens out of the shared settings knows the other servers' tokens too.
+- `privacy.html`, `Nostalgex/PRIVACY_POLICY.md`: "your server" is "your servers" where they say what a Plex sign-in keeps.
+- `scripts/remember-servers-browser-smoke.mjs` (`npm run test:remember-servers`): sign in to two servers, restart the browser, switch one off, sign out, and step back in the sign-in.
+
+**State.** Checked in headless Chromium against stub servers. Not tried with a real Plex account. The saved sign-in now holds a token for each server on the account, in the browser, until SIGN OUT. The account token that was already saved there can get the same ones from plex.tv.
+
 ## 2026-12-25 (repo: checkouts with CRLF or without symlinks)
 
 **Why.** Git for Windows can check text out with CRLF, and without Developer Mode it writes a symlink as a text file. Both were tried on Linux by cloning with those settings. With `core.autocrlf=true`, 13 of the 81 `npm test` steps failed and the self-host build stopped ("analytics left in the self-host build"). With `core.symlinks=false`, the tests and both builds passed, but `channels.json` in the output was 16 bytes: the text `../channels.json`.

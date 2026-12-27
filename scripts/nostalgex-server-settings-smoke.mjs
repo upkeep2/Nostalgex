@@ -55,6 +55,12 @@ for (const never of ["plex90_saved_auth", "plex90_token", "plex90_user_token", "
   const sess = store({ plex90_token: TOKEN });
   const t2 = S.buildBlob(leaky, S.secretsOf(leaky, sess));
   ok(t2 && !t2.includes(TOKEN) && !JSON.parse(t2).keys.plex90_channel_config, "a value holding the session token is dropped, the rest kept");
+  // The other servers of a Plex account are in the saved sign-in with a token each.
+  const OTHER = "OTHER-server-token-11112222", LISTED = "LISTED-server-token-33334444";
+  const several = store({ ...lineup(), nostalgex_enabled_franchises: JSON.stringify([OTHER]), nostalgex_disabled_franchises: JSON.stringify([LISTED]),
+    plex90_saved_auth: JSON.stringify({ token: TOKEN, userToken: TOKEN, servers: [{ token: OTHER }], discoveredServers: [{ accessToken: LISTED }] }) });
+  const t3 = S.buildBlob(several, S.secretsOf(several, store()));
+  ok(t3 && !t3.includes(OTHER) && !t3.includes(LISTED), "a value holding another server's token is dropped");
   // A value the page would not have written is not sent.
   const bad = store({ ...lineup(), nostalgex_enabled_bundles: "not json", plex90_config_version: "abc" });
   eq(Object.keys(JSON.parse(S.buildBlob(bad, [])).keys).sort(), ["nostalgex_disabled_franchises", "nostalgex_enabled_collections", "nostalgex_enabled_franchises", "nostalgex_franchise_defaults_frozen", "nostalgex_franchise_numbers", "nostalgex_frozen_franchise_choices", "plex90_channel_config"].sort(), "invalid values are skipped");

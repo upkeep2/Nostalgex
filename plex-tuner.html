@@ -11224,6 +11224,7 @@
             clearInterval(pollInterval);
             plexToken = checkData.authToken;
             ssSet('plex90_token', plexToken);
+            ssSet('plex90_user_token', plexToken);
             // Hide the PIN/QR while we discover servers and (for 2+) show the picker.
             if (pinBlock) pinBlock.style.display = 'none';
             await discoverServers();
@@ -11488,21 +11489,40 @@
     plexConnections = resolved[0].connections;
     plexToken = resolved[0].token;
 
-    // Persist user token (for plex.tv re-validation) separately from server token
-    const serverTokenIsOwnToken = resolved[0].token === (sessionStorage.getItem('plex90_token') || plexToken);
-    if (!serverTokenIsOwnToken) {
-      ssSet('plex90_user_token', sessionStorage.getItem('plex90_token') || '');
-    }
+    // The account's own token (for plex.tv re-validation) is in plex90_user_token since the sign-in. It is not taken from
+    // plex90_token here: after a step back to this list, that is the token of the server chosen before.
     ssSet('plex90_token', plexToken);
     ssSet('plex90_server_url', plexServerUrl);
     ssSet('plex90_server_name', plexServerName);
     ssSet('plex90_selected_servers', JSON.stringify(selectedServers));
     ssSet('plex90_discovered_servers', JSON.stringify(discoveredServers));
+    savePlexSignIn();
 
     plexConnected = true;
     updateConfigPlexStatus();
     beginSignInChoices();
     await fetchPlexLibrary();
+  }
+
+  // The sign-in as this browser keeps it, in the shape web-tuner.html saves for an account with one server, plus the servers
+  // chosen and the list Settings shows. Without it a sign-in finished on this page ended with the tab.
+  function savePlexSignIn() {
+    lsSet('plex90_saved_auth', JSON.stringify({
+      backend: 'plex', token: plexToken, userToken: sessionStorage.getItem('plex90_user_token') || plexToken,
+      serverUrl: plexServerUrl, serverName: plexServerName,
+      servers: selectedServers, discoveredServers,
+    }));
+  }
+
+  // A new session starts from the saved sign-in: its servers too, when the sign-in in hand is the saved one.
+  function restoreSavedServers(serverUrl) {
+    if (sessionStorage.getItem('plex90_selected_servers')) return;
+    try {
+      const saved = JSON.parse(localStorage.getItem('plex90_saved_auth') || 'null');
+      if (!saved || saved.backend !== 'plex' || saved.serverUrl !== serverUrl || !Array.isArray(saved.servers)) return;
+      ssSet('plex90_selected_servers', JSON.stringify(saved.servers));
+      ssSet('plex90_discovered_servers', JSON.stringify(saved.discoveredServers || []));
+    } catch (e) { /* the one server of the sign-in is used, as before */ }
   }
 
   function resetConnectScreen() {
@@ -11668,6 +11688,7 @@
         plexConnections = [{ uri: storedUrl }];
 
         // Restore multi-server list; fall back to single-server if not present
+        if (mediaBackend === 'plex') restoreSavedServers(storedUrl);
         const storedSelectedServers = sessionStorage.getItem('plex90_selected_servers');
         if (storedSelectedServers) {
           try { selectedServers = JSON.parse(storedSelectedServers); } catch {}
@@ -11939,6 +11960,7 @@
     }
 
     ssSet('plex90_selected_servers', JSON.stringify(selectedServers));
+    savePlexSignIn();
     updateConfigPlexStatus();
     supersedeLibraryLoads();   // a read of the old server set must not save or build
 
