@@ -3,6 +3,16 @@
 Why things changed, and what state they were left in. Newest first.
 Commits carry the detail of *what*; this carries the *why*.
 
+## 2026-12-27 (web tuner: a Plex server that fails the scan no longer costs its titles for a day)
+
+**Why.** With two or more Plex servers on, a server that failed at its list of libraries was skipped, and what the others had was saved for 24 hours as the whole library. A server that was off for a minute was missing from the guide until the next day's read. A single library that failed was already handled: kept out of the saved copy, and named in the console.
+
+**Changed.**
+- `plex-tuner.html`: a server whose scan fails counts as lost, the same as a lost library. The other servers' titles still go on air, the library is not saved as whole, GUIDE READY is not shown, and the server is named in the console.
+- `scripts/plex-lost-server-browser-smoke.mjs` (`npm run test:plex-lost-server`): two servers, one answers 500, then it is back and the page is reloaded. Five of its nine checks fail without the change.
+
+**State.** Checked in headless Chromium against stub servers. Not tried with a real Plex account. As with a lost library, every visit reads the servers again until one read ends whole, so a server that is switched on in Settings but always off means a full read at each visit.
+
 ## 2026-12-25 (repo: checkouts with CRLF or without symlinks)
 
 **Why.** Git for Windows can check text out with CRLF, and without Developer Mode it writes a symlink as a text file. Both were tried on Linux by cloning with those settings. With `core.autocrlf=true`, 13 of the 81 `npm test` steps failed and the self-host build stopped ("analytics left in the self-host build"). With `core.symlinks=false`, the tests and both builds passed, but `channels.json` in the output was 16 bytes: the text `../channels.json`.

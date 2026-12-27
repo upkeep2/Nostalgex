@@ -13690,6 +13690,8 @@
         console.warn(`[Nostalgex] Scan failed for ${server.name}:`, err);
         if (err.plexStatus) throw err;
         if (err.nxAbandoned) abandonedErr = err;
+        // The whole server: one of its sections may be named already, when every one of them failed.
+        if (!lostSections.some(name => name.startsWith(`${server.name} · `))) lostSections.push(`${server.name} · every section`);
       }
     }
 
