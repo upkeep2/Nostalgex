@@ -684,6 +684,18 @@ Release 19 loads 50,000 items on the 512 MB limit with about 30 MB to spare, and
 
 **State.** Live since 2026-12-29. Tag `android-v1.0.0-19` is on `bccee646`, the commit the store build came from. Main has the same five commits squashed (`6703bbcf`, #403). Main also holds Android work that is not in release 19 (#398, MY COLLECTIONS), so main is ahead of the store build.
 
+## 2026-12-29 (web tuner: music videos on two Plex servers keep their own names)
+
+**Why.** What MusicBrainz and Deezer say about a music video is kept in the browser under its ratingKey. A Plex ratingKey is only unique on its own server. With two servers on, a video on the second with a number the first had used was never looked up, and showed the first one's artist, title and genres. The genres also decide its channels.
+
+**Changed.**
+- `scripts/nostalgex-music-brainz.js`: when the library has music videos from more than one server, the server's id is part of the key. A library with music videos from one server keeps and reads its entries as before.
+- `scripts/music-cache-servers-smoke.mjs` (`npm run test:music-cache-servers`, in `npm test`): 15 checks. It fails without the change.
+
+**Half-done.** With two such servers the videos are looked up once more, at one a second, because nothing in the old entries says whose they are. Signing out of one server and in to another still reads the first one's entries: with one server on there is no id to rely on.
+
+**State.** Checked in Node with stand-ins for the two services. Docker makes no lookups, so it only ever shows what was kept.
+
 ## 2026-12-29 (Roku: CHOOSE YOUR LIBRARIES shows an arrow when the list goes on)
 
 **Why.** The picker shows five libraries at a time and nothing said so (#381). It opens on CONTINUE, so with six libraries one press of Up scrolled the first one off the top, and it looked missing. Chad picked an on-screen sign over showing seven rows.

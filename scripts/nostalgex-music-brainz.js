@@ -495,9 +495,20 @@
     return updated;
   }
 
+  /**
+   * Where the cache keeps an item, for one library. The ratingKey, as always; with music videos from more than one server also the server's id,
+   * because a Plex ratingKey is only unique on its own server. Such a library does not read the entries under a ratingKey alone: nothing in them
+   * says whose they are, so its videos are looked up once more.
+   */
+  function cacheKeyFor(items) {
+    const servers = new Set(items.filter(isMusicVideoItem).map((item) => item.serverID || ''));
+    return servers.size > 1 ? (item) => `${item.serverID || ''}:${item.ratingKey}` : (item) => item.ratingKey;
+  }
+
   function itemsWithDisplayMetadata(items) {
+    const keyOf = cacheKeyFor(items);
     return items.map((item) => {
-      const enr = cache[item.ratingKey];
+      const enr = cache[keyOf(item)];
       if (enr) return applyEnrichmentToItem(item, enr);
       if (!isMusicVideoItem(item)) return item;
       const year = resolveMusicYear(yearInTitle(item.title), null, item.year) || '';
@@ -522,17 +533,18 @@
     if (!mv.length) return { enriched: 0, total: 0 };
     if (!lookupsEnabled()) return { enriched: 0, total: mv.length, skipped: true };
 
+    const keyOf = cacheKeyFor(mv);
     let updated = 0;
     let done = 0;
     for (const item of mv) {
       done += 1;
       if (onProgress) onProgress(done, mv.length, item.title);
 
-      const existing = cache[item.ratingKey];
+      const existing = cache[keyOf(item)];
       if (isSettled(existing)) continue;
       if (needsOnlyGenres(existing)) {
         // Named by MusicBrainz, never got a genre: Deezer only, no second 1/sec crawl.
-        cache[item.ratingKey] = await withDeezerGenres(existing, item);
+        cache[keyOf(item)] = await withDeezerGenres(existing, item);
         updated += 1;
         continue;
       }
@@ -558,7 +570,7 @@
           fetchedAt: Date.now(),
         };
         enr.hasUsefulGenres = usefulGenres(enr.genres);
-        cache[item.ratingKey] = enr.hasUsefulGenres ? enr : await withDeezerGenres(enr, item);
+        cache[keyOf(item)] = enr.hasUsefulGenres ? enr : await withDeezerGenres(enr, item);
         updated += 1;
       } catch (e) {
         console.warn('[MusicBrainz] resolve failed', item.title, e);
@@ -572,7 +584,7 @@
           fetchedAt: Date.now(),
           hasUsefulGenres: usefulGenres(item.genres),
         };
-        cache[item.ratingKey] = fallback.hasUsefulGenres ? fallback : await withDeezerGenres(fallback, item);
+        cache[keyOf(item)] = fallback.hasUsefulGenres ? fallback : await withDeezerGenres(fallback, item);
         updated += 1;
       }
     }
