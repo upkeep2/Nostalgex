@@ -104,7 +104,7 @@ async function newViewer() {
   return ctx;
 }
 /** One visit. A viewer passed in keeps their saved library, and is left open for the next visit. */
-async function visit(failing, viewer = null) {
+async function visit(failing, viewer = null, until = null) {
   plan = failing;
   const ctx = viewer || await newViewer();
   const page = await ctx.newPage();
@@ -116,6 +116,8 @@ async function visit(failing, viewer = null) {
     (typeof allItemsCache !== "undefined" && allItemsCache.length > 0)
     || document.getElementById("plex-error-label").style.display === "block"
     || document.getElementById("plex-empty").style.display === "flex", null, { timeout: 30000 }).catch(() => {});
+  // A visit that opens on the saved copy reads the server behind the guide, and a busy machine takes its time to begin.
+  for (let i = 0; until && !until() && i < 150; i++) await page.waitForTimeout(100);
   await page.waitForTimeout(1500);
   const state = await page.evaluate(async () => ({
     items: typeof allItemsCache !== "undefined" ? allItemsCache.length : -1,
@@ -182,12 +184,13 @@ check("a show lost: GUIDE READY is not announced", lost.cutShort === true);
 check("a show lost: what was read is saved, and due to be read again", lost.next && lost.next.titles.length === 18 && lost.next.stale === true, JSON.stringify(lost.next));
 
 showReads = [];
-const stillLost = await visit({}, viewer);
+const stillLost = await visit({}, viewer, () => readsOf("501") >= 2);
 check("still lost on the next visit: the guide opens and the server is read again", stillLost.items === 18 && readsOf("501") === 2, `${stillLost.items}, ${showReads.join()}`);
 check("still lost on the next visit: still due to be read again", stillLost.next && stillLost.next.stale === true, JSON.stringify(stillLost.next && stillLost.next.stale));
 
 showFailures = {};
-const back = await visit({}, viewer);
+showReads = [];
+const back = await visit({}, viewer, () => readsOf("501") >= 1);
 check("the show answers again: the next visit has every title", back.items === 22 && order(back) === order(allShows), String(back.items));
 check("the show answers again: saved whole", back.next && back.next.titles.length === 22 && back.next.stale === false, JSON.stringify(back.next && back.next.stale));
 await viewer.close();
