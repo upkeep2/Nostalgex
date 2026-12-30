@@ -712,6 +712,16 @@ Release 19 loads 50,000 items on the 512 MB limit with about 30 MB to spare, and
 
 **Next.** Nothing for the other platforms: the Apple TV is the layout this follows.
 
+## 2026-12-29 (web tuner: the line under RESCAN LIBRARY says the last result only)
+
+**Why.** The result of a rescan was put in front of whatever the line said, which was the last result. Three rescans read "Done. Done. Done. Pull a fresh copy...", and a good one after a failed one read "Done. The rescan did not finish."
+
+**Changed.**
+- `plex-tuner.html`: the result goes in front of the line's first text.
+- `scripts/rescan-message-browser-smoke.mjs` (`npm run test:rescan-message`): 7 checks. 3 of them fail without the change.
+
+**State.** Checked in headless Chromium against a stub server.
+
 ## 2026-12-28 (all platforms: MY COLLECTIONS holds everything that isn't a franchise)
 
 **Shipped.** On main. Live in Apple TV 1.0.37 and the web tuner and Docker 1.0.27; not in a released Roku or Android app yet. The Apple TV rule and its ports to the web tuner and Docker, Roku and Android went in as one change.

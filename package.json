@@ -155,6 +155,7 @@
     "test:playback-recovery:browser": "node scripts/playback-recovery-browser-smoke.mjs",
     "test:page-size:browser": "node scripts/page-size-browser-smoke.mjs",
     "test:library-refresh": "node scripts/nostalgex-library-refresh-smoke.mjs",
+    "test:rescan-message": "node scripts/rescan-message-browser-smoke.mjs",
     "test:library-refresh:browser": "node scripts/library-refresh-browser-smoke.mjs",
     "test:guide-timeout:browser": "node scripts/guide-timeout-browser-smoke.mjs",
     "test:plex-tracks:browser": "node scripts/plex-tracks-browser-smoke.mjs",

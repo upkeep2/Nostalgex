@@ -7153,22 +7153,23 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshLibraryIfChanged(); });
 
   let rescanRunning = false, rescanQueued = false;
+  let rescanRowText = null;   // what the row says before any rescan; a result goes in front of this, not of the last result
   async function rescanLibrary({ cause = 'rescan' } = {}) {
     if (!plexConnected) return;
     if (rescanRunning) { rescanQueued = true; return; }
     const btn = document.getElementById('cfg-rescan-btn');
     const desc = document.getElementById('cfg-rescan-desc');
-    const was = desc ? desc.textContent : '';
+    if (rescanRowText === null && desc) rescanRowText = desc.textContent;
     rescanRunning = true;
     if (btn) { btn.disabled = true; btn.textContent = 'SCANNING...'; }
     if (desc) desc.textContent = 'Reading your library. The guide updates when it is done.';
     try {
       // The saved guide stays until the new read has saved its own: a tab closed or a scan cut short in the middle must leave it for the next load.
       await fetchLibraryFromServer({ background: true, buildAllChannels: true, cause });
-      if (desc) desc.textContent = 'Done. ' + was;
+      if (desc) desc.textContent = 'Done. ' + rescanRowText;
     } catch (err) {
       console.warn('[Nostalgex] Library rescan failed:', err);
-      if (desc) desc.textContent = 'The rescan did not finish. ' + was;
+      if (desc) desc.textContent = 'The rescan did not finish. ' + rescanRowText;
     } finally {
       rescanRunning = false;
       if (btn) { btn.disabled = false; btn.textContent = 'RESCAN'; }
