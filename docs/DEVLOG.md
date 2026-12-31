@@ -3,6 +3,22 @@
 Why things changed, and what state they were left in. Newest first.
 Commits carry the detail of *what*; this carries the *why*.
 
+## 2026-12-31 (web tuner: two ways a failed read still dropped episodes from the saved guide, #413)
+
+**Why.** Both are from tydude001's review of #406, which came in about a minute before the merge.
+- Jellyfin and Emby: episodes are read 200 at a time. When a later page answered with an error, the show counted as loaded with the pages that came and the whole library as partly lost. At the cap a show of 250 was saved as whole with 200 and nothing said so, and until then one such show kept the read's news of every library out of the guide.
+- All servers: after a RESCAN that lost a library, the guide on screen is shorter than the saved one. A show that failed the next RESCAN was looked for on the screen only, was not there, and its saved episodes were replaced by nothing.
+
+**Changed.** `plex-tuner.html`.
+- `fetchItems`: an episode page that answers with an error fails the show, as a page that does not come already did and as on Plex. The show is asked again at the end of its library, its saved episodes are kept until the cap, and then the header says 1 SHOW MISSING.
+- `settleScanGaps`: a failed show's episodes come from the guide on screen, and for a show the screen does not have, from the saved guide. A show on both is taken from the screen, the newer of the two, so an episode deleted on the server does not come back from the older list.
+
+**Cost.** With nothing saved, or at the cap, the 200 episodes that did come are left out with the rest of the show.
+
+**Tested.** `show-failures-browser-smoke.mjs` scenarios 30 (Jellyfin and Emby: a show of 250 whose second page fails, to the cap and back), 31 (two RESCANs, the first without a library, the second without a show) and 31b (a show that only the screen has). Without the change 9 of their checks fail on Jellyfin and on Emby, and 3 on Plex. Stub servers only.
+
+**Left.** With two Plex servers and one down on the very first read nothing is saved, so every page load reads again until the server answers or the cap. That is the third point of #413, a question for the maintainer.
+
 ## 2026-12-31 (Apple TV 1.0.37 is live: site, README and changelog)
 
 **Shipped.** Apple TV 1.0.37 (build 63) is READY_FOR_SALE on the App Store, read from the App Store Connect API on 2026-12-31. Tag `v1.0.37` is on `c9054847`, the store commit: `533861ff` plus `channels.json` v53, as 1.0.36 was. The app code is on main from #409; this change brings the build number (63) to the project file and nothing else in `Nostalgex/`.
